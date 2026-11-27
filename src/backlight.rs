@@ -12,10 +12,8 @@ use std::fs;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::mpsc::{self, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
-use std::time::{Duration, Instant};
 
 use base64::Engine;
 use futures_util::stream::StreamExt;
@@ -30,6 +28,7 @@ const DDC_PATH: &str = "/com/ddcutil/DdcutilObject";
 const DDC_IFACE: &str = "com.ddcutil.DdcutilInterface";
 const VCP_BRIGHTNESS: u8 = 0x10;
 const DDC_FLAG_NO_VERIFY: u32 = 4;
+const DDC_FAILURE_THRESHOLD: u32 = 3;
 
 const LOGIN1_BUS: &str = "org.freedesktop.login1";
 const LOGIN1_SESSION_PATH: &str = "/org/freedesktop/login1/session/auto";
@@ -73,6 +72,15 @@ enum DisplayBackend {
 struct DisplayEntry {
     info: BacklightDisplay,
     backend: DisplayBackend,
+    write_epoch: u64,
+    completed_epoch: u64,
+    failure_count: u32,
+}
+
+impl DisplayEntry {
+    fn has_pending_write(&self) -> bool {
+        self.completed_epoch < self.write_epoch
+    }
 }
 
 #[derive(Default)]
@@ -124,18 +132,118 @@ impl BacklightRegistry {
         }?;
         Some((entry.info.id.clone(), entry.backend.clone()))
     }
+
+    fn begin_write(
+        &mut self,
+        display_id: Option<&str>,
+        percent: u8,
+    ) -> Option<(String, u64, BridgeEvent)> {
+        let target_id = match display_id {
+            Some(id) => self.all_entries().find(|e| e.info.id == id)?.info.id.clone(),
+            None => self
+                .all_entries()
+                .find(|e| e.info.available)?
+                .info
+                .id
+                .clone(),
+        };
+        let entry = self.find_mut(&target_id)?;
+        entry.write_epoch = entry.write_epoch.wrapping_add(1);
+        let epoch = entry.write_epoch;
+        entry.info.brightness = Some(percent);
+        let snap = self.snapshot();
+        Some((target_id, epoch, snap))
+    }
+
+    fn finish_write(
+        &mut self,
+        target_id: &str,
+        write_epoch: u64,
+        percent: u8,
+        result: &Result<(), String>,
+    ) -> bool {
+        let Some(entry) = self.find_mut(target_id) else {
+            return false;
+        };
+        if write_epoch > entry.completed_epoch {
+            entry.completed_epoch = write_epoch;
+        }
+        // Ignore stale completions when a newer optimistic write is already pending/in flight.
+        if write_epoch != entry.write_epoch {
+            return false;
+        }
+        match result {
+            Ok(()) => {
+                let changed = entry.info.brightness != Some(percent)
+                    || !entry.info.available
+                    || entry.info.error.is_some();
+                entry.failure_count = 0;
+                entry.info.brightness = Some(percent);
+                entry.info.available = true;
+                entry.info.error = None;
+                changed
+            }
+            Err(err) => {
+                entry.failure_count = entry.failure_count.saturating_add(1);
+                let threshold = match entry.backend {
+                    DisplayBackend::Ddc { .. } => DDC_FAILURE_THRESHOLD,
+                    DisplayBackend::Panel { .. } => 1,
+                };
+                if entry.failure_count >= threshold {
+                    let changed = entry.info.error.as_deref() != Some(err.as_str());
+                    entry.info.error = Some(err.clone());
+                    changed
+                } else {
+                    false
+                }
+            }
+        }
+    }
+
+    fn apply_vcp_changed(&mut self, disp: i32, edid: &str, new_val: u16) -> bool {
+        let target = self.ddc.iter_mut().find(|e| {
+            matches!(
+                &e.backend,
+                DisplayBackend::Ddc {
+                    display_number,
+                    edid_txt,
+                    ..
+                } if (disp > 0 && *display_number == disp)
+                    || (!edid.is_empty() && edid_txt == edid)
+            )
+        });
+        let Some(entry) = target else {
+            return false;
+        };
+        if entry.has_pending_write() {
+            return false;
+        }
+        let DisplayBackend::Ddc { max_vcp, .. } = entry.backend else {
+            return false;
+        };
+        let pct = raw_to_percent(u32::from(new_val), u32::from(max_vcp));
+        let changed = entry.info.brightness != Some(pct)
+            || !entry.info.available
+            || entry.info.error.is_some();
+        entry.failure_count = 0;
+        entry.info.brightness = Some(pct);
+        entry.info.available = true;
+        entry.info.error = None;
+        changed
+    }
 }
 
-struct SetRequest {
-    req_id: u32,
+struct PendingWrite {
     percent: u8,
-    display_id: Option<String>,
-    reply_send: SendEvent,
+    write_epoch: u64,
+    reply_reqs: Vec<(u32, SendEvent)>,
 }
 
 #[derive(Clone)]
 pub struct BacklightController {
-    tx: Sender<SetRequest>,
+    registry: Arc<Mutex<BacklightRegistry>>,
+    pending: Arc<(Mutex<HashMap<String, PendingWrite>>, Condvar)>,
+    send: SendEvent,
 }
 
 fn raw_to_percent(current: u32, max: u32) -> u8 {
@@ -269,6 +377,9 @@ fn read_panel_entry(panel_dir: &Path) -> Option<DisplayEntry> {
             sysfs_dir: panel_dir.to_path_buf(),
             max_brightness,
         },
+        write_epoch: 0,
+        completed_epoch: 0,
+        failure_count: 0,
     })
 }
 
@@ -339,10 +450,12 @@ async fn detect_and_query_ddc(
         Ok(displays) => displays,
         Err(err) => {
             let mut guard = registry.lock().unwrap();
-            guard.ddc.clear();
-            guard.ddc_error = Some(err);
-            drop(guard);
-            emit_snapshot(registry, send);
+            // Keep existing displays across transient errors (e.g. DPMS wake) so the UI doesn't flash unavailable.
+            if guard.ddc.is_empty() {
+                guard.ddc_error = Some(err);
+                drop(guard);
+                emit_snapshot(registry, send);
+            }
             return;
         }
     };
@@ -409,11 +522,24 @@ async fn detect_and_query_ddc(
                 edid_txt,
                 max_vcp,
             },
+            write_epoch: 0,
+            completed_epoch: 0,
+            failure_count: 0,
         });
     }
 
     {
         let mut guard = registry.lock().unwrap();
+        for entry in &mut ddc_entries {
+            if let Some(prev) = guard.ddc.iter().find(|p| p.info.id == entry.info.id) {
+                entry.write_epoch = prev.write_epoch;
+                entry.completed_epoch = prev.completed_epoch;
+                entry.failure_count = prev.failure_count;
+                if prev.has_pending_write() && prev.info.brightness.is_some() {
+                    entry.info.brightness = prev.info.brightness;
+                }
+            }
+        }
         guard.ddc = ddc_entries;
         guard.ddc_error = None;
     }
@@ -504,8 +630,8 @@ fn apply_brightness(
 }
 
 pub fn spawn(send: SendEvent) -> BacklightController {
-    let (tx, rx) = mpsc::channel::<SetRequest>();
     let registry = Arc::new(Mutex::new(BacklightRegistry::default()));
+    let pending = Arc::new((Mutex::new(HashMap::<String, PendingWrite>::new()), Condvar::new()));
 
     // Scan internal panels synchronously so initial snapshot is ready right away
     let panels = scan_sysfs_panels(Path::new("/sys/class/backlight"));
@@ -556,38 +682,10 @@ pub fn spawn(send: SendEvent) -> BacklightController {
                                 .deserialize::<(i32, String, u8, u16, String, String, u32)>()
                             {
                                 if vcp_code == VCP_BRIGHTNESS {
-                                    let updated = {
-                                        let mut guard = registry.lock().unwrap();
-                                        let target = guard.ddc.iter_mut().find(|e| {
-                                            matches!(
-                                                &e.backend,
-                                                DisplayBackend::Ddc {
-                                                    display_number,
-                                                    edid_txt,
-                                                    ..
-                                                } if (disp > 0 && *display_number == disp)
-                                                    || (!edid.is_empty() && edid_txt == &edid)
-                                            )
-                                        });
-                                        if let Some(entry) = target {
-                                            if let DisplayBackend::Ddc { max_vcp, .. } =
-                                                entry.backend
-                                            {
-                                                let pct = raw_to_percent(
-                                                    u32::from(new_val),
-                                                    u32::from(max_vcp),
-                                                );
-                                                entry.info.brightness = Some(pct);
-                                                entry.info.available = true;
-                                                entry.info.error = None;
-                                                true
-                                            } else {
-                                                false
-                                            }
-                                        } else {
-                                            false
-                                        }
-                                    };
+                                    let updated = registry
+                                        .lock()
+                                        .unwrap()
+                                        .apply_vcp_changed(disp, &edid, new_val);
                                     if updated {
                                         emit_snapshot(&registry, &send);
                                     }
@@ -604,90 +702,73 @@ pub fn spawn(send: SendEvent) -> BacklightController {
         });
     }
 
-    // Debounced setter thread (coalesces per target display over 80ms)
+    // Latest-wins setter thread: applies the first write immediately and coalesces rapid updates while busy.
     {
         let send = send.clone();
         let registry = registry.clone();
+        let pending = pending.clone();
         thread::spawn(move || {
             let session_conn = zbus::blocking::Connection::session().ok();
             let system_conn = zbus::blocking::Connection::system().ok();
 
-            type PendingBatch = (u8, Vec<(u32, SendEvent)>);
-            while let Ok(first) = rx.recv() {
-                let mut batches: HashMap<Option<String>, PendingBatch> = HashMap::new();
-                batches.insert(
-                    first.display_id,
-                    (first.percent, vec![(first.req_id, first.reply_send)]),
+            let (lock, cvar) = &*pending;
+            loop {
+                let (target_id, job) = {
+                    let mut map = lock.lock().unwrap();
+                    while map.is_empty() {
+                        map = cvar.wait(map).unwrap();
+                    }
+                    let key = map.keys().next().cloned().unwrap();
+                    let job = map.remove(&key).unwrap();
+                    (key, job)
+                };
+
+                let backend = registry
+                    .lock()
+                    .unwrap()
+                    .resolve_target(Some(&target_id))
+                    .map(|(_, b)| b);
+
+                let Some(backend) = backend else {
+                    let msg = format!("backlight display not found: {target_id}");
+                    for (id, reply_send) in job.reply_reqs {
+                        reply_err(&reply_send, id, &msg);
+                    }
+                    continue;
+                };
+
+                let result = apply_brightness(
+                    &backend,
+                    job.percent,
+                    session_conn.as_ref(),
+                    system_conn.as_ref(),
                 );
 
-                let deadline = Instant::now() + Duration::from_millis(80);
-                loop {
-                    let remaining = deadline.saturating_duration_since(Instant::now());
-                    if remaining.is_zero() {
-                        break;
-                    }
-                    match rx.recv_timeout(remaining) {
-                        Ok(req) => {
-                            let entry = batches
-                                .entry(req.display_id)
-                                .or_insert_with(|| (req.percent, Vec::new()));
-                            entry.0 = req.percent;
-                            entry.1.push((req.req_id, req.reply_send));
-                        }
-                        Err(mpsc::RecvTimeoutError::Timeout) => break,
-                        Err(mpsc::RecvTimeoutError::Disconnected) => return,
-                    }
+                let changed = registry.lock().unwrap().finish_write(
+                    &target_id,
+                    job.write_epoch,
+                    job.percent,
+                    &result,
+                );
+                if changed {
+                    emit_snapshot(&registry, &send);
                 }
 
-                for (display_id, (percent, pending_reqs)) in batches {
-                    let target = registry.lock().unwrap().resolve_target(display_id.as_deref());
-
-                    let Some((target_id, backend)) = target else {
-                        let msg = match display_id {
-                            Some(id) => format!("backlight display not found: {id}"),
-                            None => "no available backlight display".to_string(),
-                        };
-                        for (id, reply_send) in pending_reqs {
-                            reply_err(&reply_send, id, &msg);
-                        }
-                        continue;
-                    };
-
-                    let result = apply_brightness(
-                        &backend,
-                        percent,
-                        session_conn.as_ref(),
-                        system_conn.as_ref(),
-                    );
-                    {
-                        let mut guard = registry.lock().unwrap();
-                        if let Some(entry) = guard.find_mut(&target_id) {
-                            match &result {
-                                Ok(()) => {
-                                    entry.info.brightness = Some(percent);
-                                    entry.info.available = true;
-                                    entry.info.error = None;
-                                }
-                                Err(err) => {
-                                    entry.info.error = Some(err.clone());
-                                }
-                            }
-                        }
-                    }
-                    emit_snapshot(&registry, &send);
-
-                    for (id, reply_send) in pending_reqs {
-                        match &result {
-                            Ok(()) => reply_ok(&reply_send, id),
-                            Err(err) => reply_err(&reply_send, id, err),
-                        }
+                for (id, reply_send) in job.reply_reqs {
+                    match &result {
+                        Ok(()) => reply_ok(&reply_send, id),
+                        Err(err) => reply_err(&reply_send, id, err),
                     }
                 }
             }
         });
     }
 
-    BacklightController { tx }
+    BacklightController {
+        registry,
+        pending,
+        send,
+    }
 }
 
 impl BacklightController {
@@ -703,12 +784,38 @@ impl BacklightController {
         } else {
             percent.round().clamp(0.0, 100.0) as u8
         };
-        let _ = self.tx.send(SetRequest {
-            req_id,
-            percent: clamped,
-            display_id,
-            reply_send,
-        });
+
+        let target = self
+            .registry
+            .lock()
+            .unwrap()
+            .begin_write(display_id.as_deref(), clamped);
+
+        let Some((target_id, write_epoch, snapshot)) = target else {
+            let msg = match display_id {
+                Some(id) => format!("backlight display not found: {id}"),
+                None => "no available backlight display".to_string(),
+            };
+            reply_err(&reply_send, req_id, &msg);
+            return;
+        };
+
+        (self.send)(snapshot);
+
+        let (lock, cvar) = &*self.pending;
+        let mut map = lock.lock().unwrap();
+        map.entry(target_id)
+            .and_modify(|p| {
+                p.percent = clamped;
+                p.write_epoch = write_epoch;
+                p.reply_reqs.push((req_id, reply_send.clone()));
+            })
+            .or_insert_with(|| PendingWrite {
+                percent: clamped,
+                write_epoch,
+                reply_reqs: vec![(req_id, reply_send)],
+            });
+        cvar.notify_one();
     }
 }
 
@@ -791,6 +898,9 @@ mod tests {
                 sysfs_dir: PathBuf::from("/sys/class/backlight/intel_backlight"),
                 max_brightness: 1000,
             },
+            write_epoch: 0,
+            completed_epoch: 0,
+            failure_count: 0,
         });
         reg.ddc.push(DisplayEntry {
             info: BacklightDisplay {
@@ -807,6 +917,9 @@ mod tests {
                 edid_txt: String::new(),
                 max_vcp: 100,
             },
+            write_epoch: 0,
+            completed_epoch: 0,
+            failure_count: 0,
         });
 
         let snap = reg.snapshot();
@@ -869,5 +982,104 @@ mod tests {
         assert!(panels[1].info.available);
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn optimistic_writes_ignore_stale_completions_and_vcp_signals() {
+        let mut reg = BacklightRegistry::default();
+        reg.ddc.push(DisplayEntry {
+            info: BacklightDisplay {
+                id: "ddc:1".to_string(),
+                name: "Monitor".to_string(),
+                kind: BacklightKind::Ddc,
+                output: Some("DP-1".to_string()),
+                brightness: Some(50),
+                available: true,
+                error: None,
+            },
+            backend: DisplayBackend::Ddc {
+                display_number: 1,
+                edid_txt: String::new(),
+                max_vcp: 100,
+            },
+            write_epoch: 0,
+            completed_epoch: 0,
+            failure_count: 0,
+        });
+
+        let (id1, epoch1, snap1) = reg.begin_write(Some("ddc:1"), 60).unwrap();
+        assert_eq!(id1, "ddc:1");
+        assert_eq!(epoch1, 1);
+        assert!(matches!(
+            snap1,
+            BridgeEvent::BacklightState {
+                brightness: Some(60),
+                ..
+            }
+        ));
+
+        // Second write supersedes the first while in flight
+        let (_, epoch2, _) = reg.begin_write(Some("ddc:1"), 80).unwrap();
+        assert_eq!(epoch2, 2);
+        assert_eq!(reg.ddc[0].info.brightness, Some(80));
+
+        // Delayed VcpValueChanged for earlier write is ignored while write #2 is pending
+        assert!(!reg.apply_vcp_changed(1, "", 60));
+        assert_eq!(reg.ddc[0].info.brightness, Some(80));
+
+        // Stale completion for epoch 1 is ignored
+        assert!(!reg.finish_write("ddc:1", epoch1, 60, &Ok(())));
+        assert_eq!(reg.ddc[0].info.brightness, Some(80));
+
+        // Final completion for epoch 2 succeeds and clears pending state
+        assert!(!reg.finish_write("ddc:1", epoch2, 80, &Ok(())));
+        assert!(!reg.ddc[0].has_pending_write());
+
+        // External VcpValueChanged is accepted once no write is in flight
+        assert!(reg.apply_vcp_changed(1, "", 45));
+        assert_eq!(reg.ddc[0].info.brightness, Some(45));
+    }
+
+    #[test]
+    fn transient_ddc_errors_do_not_flash_error_until_threshold() {
+        let mut reg = BacklightRegistry::default();
+        reg.ddc.push(DisplayEntry {
+            info: BacklightDisplay {
+                id: "ddc:1".to_string(),
+                name: "Monitor".to_string(),
+                kind: BacklightKind::Ddc,
+                output: Some("DP-1".to_string()),
+                brightness: Some(50),
+                available: true,
+                error: None,
+            },
+            backend: DisplayBackend::Ddc {
+                display_number: 1,
+                edid_txt: String::new(),
+                max_vcp: 100,
+            },
+            write_epoch: 0,
+            completed_epoch: 0,
+            failure_count: 0,
+        });
+
+        let err = Err("ddcutil SetVcp (-3019): busy".to_string());
+        for attempt in 1..DDC_FAILURE_THRESHOLD {
+            let (_, epoch, _) = reg.begin_write(Some("ddc:1"), 55).unwrap();
+            assert!(!reg.finish_write("ddc:1", epoch, 55, &err));
+            assert_eq!(reg.ddc[0].failure_count, attempt);
+            assert!(reg.ddc[0].info.error.is_none());
+        }
+
+        // Reaching threshold surfaces the error
+        let (_, epoch, _) = reg.begin_write(Some("ddc:1"), 55).unwrap();
+        assert!(reg.finish_write("ddc:1", epoch, 55, &err));
+        assert!(reg.ddc[0].info.error.is_some());
+
+        // Subsequent success clears the error and resets failure_count
+        let (_, epoch, _) = reg.begin_write(Some("ddc:1"), 60).unwrap();
+        assert!(reg.finish_write("ddc:1", epoch, 60, &Ok(())));
+        assert_eq!(reg.ddc[0].failure_count, 0);
+        assert!(reg.ddc[0].info.error.is_none());
     }
 }
