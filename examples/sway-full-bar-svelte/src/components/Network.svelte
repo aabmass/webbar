@@ -4,8 +4,10 @@
   import { cubicOut } from "svelte/easing";
   import type { WifiNetwork } from "@webbar/types";
   import {
+    hasWifiAuthSurface,
     networkSubtitle,
     networkTooltip,
+    openWifiAuthSurface,
     securityLabel,
   } from "@webbar/sway-full-bar-shared/network";
   import { fromExternalStore } from "../lib/webbarStore.svelte";
@@ -118,6 +120,12 @@
     if (ap.security === "enterprise") {
       promptSsid = null;
       error = "Configure Enterprise networks in NetworkManager";
+      return;
+    }
+
+    if (hasWifiAuthSurface()) {
+      close();
+      openWifiAuthSurface({ ssid: ap.ssid, security: ap.security });
       return;
     }
 

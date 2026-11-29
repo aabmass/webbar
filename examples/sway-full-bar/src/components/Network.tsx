@@ -7,8 +7,10 @@ import {
 } from "react";
 import type { WifiNetwork } from "@webbar/types";
 import {
+  hasWifiAuthSurface,
   networkSubtitle,
   networkTooltip,
+  openWifiAuthSurface,
   securityLabel,
 } from "@webbar/sway-full-bar-shared/network";
 import { EthernetIcon, LockIcon, RefreshIcon, WifiIcon } from "./Icons";
@@ -95,6 +97,12 @@ export function Network() {
     if (ap.security === "enterprise") {
       setPromptSsid(null);
       setError("Configure Enterprise networks in NetworkManager");
+      return;
+    }
+
+    if (hasWifiAuthSurface()) {
+      close();
+      openWifiAuthSurface({ ssid: ap.ssid, security: ap.security });
       return;
     }
 

@@ -5,6 +5,18 @@
       "id": "bar",
       "edge": "top",
       "height": 60
+    },
+    {
+      "id": "wifi-auth",
+      "anchors": [],
+      "width": 380,
+      "height": 248,
+      "layer": "overlay",
+      "exclusive_zone": "ignore",
+      "keyboard": "exclusive",
+      "input_mode": "full",
+      "monitors": "focused",
+      "visible": false
     }
   ]
 }

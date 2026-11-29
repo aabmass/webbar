@@ -386,4 +386,53 @@ test.describe(`${TARGET_NAME} bar integration`, () => {
 
       expect(errors).toEqual([]);
     });
+
+    test("wifi-auth overlay surface connects to a locked network", async ({
+      page,
+    }) => {
+      const errors = [];
+      page.on("pageerror", (err) => errors.push(`pageerror: ${err.message}`));
+      page.on("console", (msg) => {
+        if (msg.type() === "error") {
+          errors.push(`console.error: ${msg.text()}`);
+        }
+      });
+
+      await page.addInitScript({ path: PRELOAD_JS });
+      await page.goto(
+        `${TARGET_URL}&surface=wifi-auth&ssid=CoffeeShop&security=wpa`,
+        { waitUntil: "domcontentloaded" },
+      );
+
+      await expect(page.locator(".wifi-auth-title")).toHaveText(
+        "Connect to Wi-Fi",
+      );
+      await expect(page.locator(".wifi-auth-subtitle")).toContainText(
+        "CoffeeShop",
+      );
+      await expect(page.locator(".wifi-auth-subtitle")).toContainText("WPA");
+
+      const pskInput = page.locator(
+        'input[aria-label="Password for CoffeeShop"]',
+      );
+      await expect(pskInput).toHaveAttribute("type", "password");
+      await pskInput.fill("espresso42");
+
+      await page.getByRole("button", { name: "Show password" }).click();
+      await expect(pskInput).toHaveAttribute("type", "text");
+      await page.getByRole("button", { name: "Hide password" }).click();
+      await expect(pskInput).toHaveAttribute("type", "password");
+
+      await page.getByRole("button", { name: "Connect", exact: true }).click();
+      await expect
+        .poll(async () =>
+          page.evaluate(() => {
+            const link = window.webbar.network.get().link;
+            return link.kind === "wifi" ? link.ssid : "";
+          }),
+        )
+        .toBe("CoffeeShop");
+
+      expect(errors).toEqual([]);
+    });
   });

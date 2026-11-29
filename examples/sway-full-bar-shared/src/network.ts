@@ -62,3 +62,84 @@ export function networkTooltip(
   }
   return "Network disconnected";
 }
+
+export const WIFI_AUTH_SURFACE_ID = "wifi-auth";
+const WIFI_AUTH_CHANNEL = "webbar-wifi-auth";
+const WIFI_AUTH_STORAGE_KEY = "webbar:wifi-auth-target";
+
+export type WifiAuthTarget = {
+  ssid: string;
+  security: WifiSecurity;
+};
+
+export function hasWifiAuthSurface(): boolean {
+  return window.webbar.surfaces
+    .get()
+    .some((s) => s.id === WIFI_AUTH_SURFACE_ID);
+}
+
+export function openWifiAuthSurface(target: WifiAuthTarget): void {
+  try {
+    window.localStorage.setItem(WIFI_AUTH_STORAGE_KEY, JSON.stringify(target));
+  } catch {
+    // Ignore storage restrictions (e.g. ephemeral WebKitGTK sessions)
+  }
+  if (typeof BroadcastChannel !== "undefined") {
+    const ch = new BroadcastChannel(WIFI_AUTH_CHANNEL);
+    ch.postMessage(target);
+    ch.close();
+  }
+  window.webbar.surfaces.show(WIFI_AUTH_SURFACE_ID);
+}
+
+export function readWifiAuthTarget(): WifiAuthTarget | null {
+  const params = new URLSearchParams(window.location.search);
+  const paramSsid = params.get("ssid");
+  if (paramSsid) {
+    const rawSec = params.get("security");
+    const security: WifiSecurity =
+      rawSec === "open" ||
+      rawSec === "wep" ||
+      rawSec === "wpa" ||
+      rawSec === "wpa3" ||
+      rawSec === "enterprise"
+        ? rawSec
+        : "wpa";
+    return { ssid: paramSsid, security };
+  }
+  try {
+    const raw = window.localStorage.getItem(WIFI_AUTH_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<WifiAuthTarget>;
+    if (typeof parsed.ssid === "string" && parsed.ssid.length > 0) {
+      return {
+        ssid: parsed.ssid,
+        security: parsed.security ?? "wpa",
+      };
+    }
+  } catch {
+    // Ignore malformed storage
+  }
+  return null;
+}
+
+export function subscribeWifiAuthTarget(
+  onTarget: (target: WifiAuthTarget) => void,
+): () => void {
+  if (typeof BroadcastChannel === "undefined") {
+    return () => {};
+  }
+  const ch = new BroadcastChannel(WIFI_AUTH_CHANNEL);
+  ch.onmessage = (ev) => {
+    const data = ev.data as Partial<WifiAuthTarget> | null;
+    if (data && typeof data.ssid === "string" && data.ssid.length > 0) {
+      onTarget({
+        ssid: data.ssid,
+        security: data.security ?? "wpa",
+      });
+    }
+  };
+  return () => {
+    ch.close();
+  };
+}
