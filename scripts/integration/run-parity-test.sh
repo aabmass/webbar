@@ -39,6 +39,11 @@ python3 "$REPO_ROOT/scripts/harness/services/bluez.py" >"$WORK_DIR/bluez.log" 2>
 harness_register_pid "$!"
 harness_wait_dbus_name system org.bluez
 
+harness_register_log "$WORK_DIR/networkmanager.log"
+python3 "$REPO_ROOT/scripts/harness/services/networkmanager.py" >"$WORK_DIR/networkmanager.log" 2>&1 &
+harness_register_pid "$!"
+harness_wait_dbus_name system org.freedesktop.NetworkManager
+
 harness_register_log "$WORK_DIR/ddcutil.log"
 python3 "$REPO_ROOT/scripts/harness/services/ddcutil.py" >"$WORK_DIR/ddcutil.log" 2>&1 &
 harness_register_pid "$!"

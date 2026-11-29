@@ -314,6 +314,76 @@ test.describe(`${TARGET_NAME} bar integration`, () => {
       await page.keyboard.press("Escape");
       await expect(audioPopover).toBeHidden();
 
+      // 10. Real NetworkManager Wi-Fi (connect saved, connect PSK, forget, power toggle)
+      const wifiBtn = page.locator(".widget-cluster button.wifi-btn");
+      await expect(wifiBtn).toBeVisible();
+      await expect(wifiBtn).toHaveClass(/is-active/);
+      await expect(wifiBtn).toHaveAttribute("title", /HomeNet/);
+      await wifiBtn.click();
+
+      const wifiPopover = page.locator(".popover-panel", { hasText: "Wi-Fi" });
+      await expect(wifiPopover).toBeVisible();
+      await expect(wifiPopover.locator(".qs-subtitle")).toHaveText(
+        "Connected to HomeNet",
+      );
+
+      const homeRow = wifiPopover.locator(".wifi-network", {
+        hasText: "HomeNet",
+      });
+      await expect(homeRow).toHaveClass(/connected/);
+
+      const officeRow = wifiPopover.locator(".wifi-network", {
+        hasText: "Office",
+      });
+      await expect(officeRow).toHaveAttribute("title", /Saved/);
+      await officeRow.click();
+      await expect(officeRow).toHaveClass(/connected/);
+      await expect(wifiPopover.locator(".qs-subtitle")).toHaveText(
+        "Connected to Office",
+      );
+
+      const coffeeRow = wifiPopover.locator(".wifi-network", {
+        hasText: "CoffeeShop",
+      });
+      await coffeeRow.click();
+      const pskInput = wifiPopover.locator(
+        'input[aria-label="Password for CoffeeShop"]',
+      );
+      await expect(pskInput).toBeVisible();
+      await pskInput.fill("espresso42");
+      await wifiPopover
+        .getByRole("button", { name: "Connect", exact: true })
+        .click();
+      await expect(coffeeRow).toHaveClass(/connected/);
+      await expect(wifiPopover.locator(".qs-subtitle")).toHaveText(
+        "Connected to CoffeeShop",
+      );
+
+      await wifiPopover
+        .getByRole("button", { name: "Forget CoffeeShop" })
+        .click();
+      await expect(coffeeRow).not.toHaveClass(/connected/);
+      await expect(wifiPopover.locator(".qs-subtitle")).toHaveText(
+        "Disconnected",
+      );
+
+      const wifiPowerSwitch = wifiPopover.getByRole("switch", {
+        name: "Wi-Fi power",
+      });
+      await expect(wifiPowerSwitch).toHaveAttribute("aria-checked", "true");
+      await wifiPowerSwitch.click();
+      await expect(wifiPowerSwitch).toHaveAttribute("aria-checked", "false");
+      await expect(wifiPopover.locator(".qs-subtitle")).toHaveText("Off");
+
+      await wifiPowerSwitch.click();
+      await expect(wifiPowerSwitch).toHaveAttribute("aria-checked", "true");
+      await expect(wifiPopover.locator(".qs-subtitle")).toHaveText(
+        "Connected to HomeNet",
+      );
+
+      await page.keyboard.press("Escape");
+      await expect(wifiPopover).toBeHidden();
+
       expect(errors).toEqual([]);
     });
   });

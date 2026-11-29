@@ -5,7 +5,18 @@
     | { name: "mic"; muted: boolean }
     | { name: "chevron"; expanded: boolean }
     | { name: "bell"; dnd: boolean }
-    | { name: "display" | "bluetooth" | "mixer" | "sun" | "moon" };
+    | { name: "wifi"; strength: number; off?: boolean; disconnected?: boolean }
+    | { name: "refresh"; spinning?: boolean }
+    | {
+        name:
+          | "display"
+          | "bluetooth"
+          | "mixer"
+          | "sun"
+          | "moon"
+          | "ethernet"
+          | "lock";
+      };
 
   let props: Props = $props();
 </script>
@@ -189,5 +200,83 @@
     {#if props.dnd}
       <path d="M2.5 13.5l11-11" />
     {/if}
+  </svg>
+{:else if props.name === "wifi"}
+  {@const off = Boolean(props.off)}
+  {@const disconnected = Boolean(props.disconnected)}
+  {@const showHigh = !off && !disconnected && props.strength >= 70}
+  {@const showMid = !off && !disconnected && props.strength >= 40}
+  {@const showLow = !off && !disconnected && props.strength >= 10}
+  <svg
+    width="16"
+    height="16"
+    viewBox="0 0 16 16"
+    fill="none"
+    stroke="currentColor"
+    stroke-width="1.5"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+    aria-hidden="true"
+  >
+    <path d="M2.1 6.1a8.5 8.5 0 0 1 11.8 0" opacity={showHigh ? 1 : 0.28} />
+    <path d="M4.3 8.5a5.4 5.4 0 0 1 7.4 0" opacity={showMid ? 1 : 0.28} />
+    <path d="M6.4 10.9a2.4 2.4 0 0 1 3.2 0" opacity={showLow ? 1 : 0.28} />
+    <circle
+      cx="8"
+      cy="13"
+      r="1"
+      fill="currentColor"
+      stroke="none"
+      opacity={off ? 0.35 : 1}
+    />
+    {#if off}
+      <path d="M2.5 13.5l11-11" />
+    {/if}
+  </svg>
+{:else if props.name === "ethernet"}
+  <svg
+    width="16"
+    height="16"
+    viewBox="0 0 16 16"
+    fill="none"
+    stroke="currentColor"
+    stroke-width="1.5"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+    aria-hidden="true"
+  >
+    <rect x="2.5" y="3" width="11" height="8" rx="1.5" />
+    <path d="M5.5 3v2.5M8 3v2.5M10.5 3v2.5M8 11v2.5M5.5 13.5h5" />
+  </svg>
+{:else if props.name === "lock"}
+  <svg
+    width="12"
+    height="12"
+    viewBox="0 0 16 16"
+    fill="none"
+    stroke="currentColor"
+    stroke-width="1.6"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+    aria-hidden="true"
+  >
+    <rect x="3.5" y="7.5" width="9" height="6.5" rx="1.4" />
+    <path d="M5.5 7.5V5.2a2.5 2.5 0 0 1 5 0v2.3" />
+  </svg>
+{:else if props.name === "refresh"}
+  <svg
+    class:is-spinning={Boolean(props.spinning)}
+    width="14"
+    height="14"
+    viewBox="0 0 16 16"
+    fill="none"
+    stroke="currentColor"
+    stroke-width="1.6"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+    aria-hidden="true"
+  >
+    <path d="M13 8a5 5 0 1 1-1.3-3.4" />
+    <path d="M13 3v2.6h-2.6" />
   </svg>
 {/if}

@@ -29,6 +29,9 @@ import type { SwayNode, SwayState, SwayWorkspace } from "./generated/sway";
 import type { ThemeState } from "./generated/ThemeState";
 import type { TrayItem } from "./generated/TrayItem";
 import type { TrayMenuItem } from "./generated/TrayMenuItem";
+import type { WifiNetwork } from "./generated/WifiNetwork";
+import type { WifiSecurity } from "./generated/WifiSecurity";
+import type { WifiState } from "./generated/WifiState";
 
 export type * from "./generated/sway";
 
@@ -72,6 +75,9 @@ export type {
   ThemeState,
   TrayItem,
   TrayMenuItem,
+  WifiNetwork,
+  WifiSecurity,
+  WifiState,
 };
 
 export type Store<T> = {
@@ -178,7 +184,13 @@ export type WebbarApi = {
     connect: (path: string) => Promise<void>;
     disconnect: (path: string) => Promise<void>;
   };
-  network: Store<NetworkState>;
+  network: Store<NetworkState> & {
+    setWifiEnabled: (enabled: boolean) => Promise<void>;
+    scan: () => Promise<void>;
+    connect: (ssid: string, password?: string) => Promise<void>;
+    disconnect: () => Promise<void>;
+    forget: (ssid: string) => Promise<void>;
+  };
   backlight: Store<BacklightState> & {
     set: (percent: number, displayId?: string) => Promise<void>;
   };
@@ -217,12 +229,20 @@ function idOf(item: unknown): Id | undefined {
   if (item === null || typeof item !== "object" || Array.isArray(item)) {
     return undefined;
   }
-  const obj = item as { id?: unknown; bus?: unknown; path?: unknown };
+  const obj = item as {
+    id?: unknown;
+    bus?: unknown;
+    path?: unknown;
+    ssid?: unknown;
+  };
   if (typeof obj.id === "number" || typeof obj.id === "string") {
     return obj.id;
   }
   if (typeof obj.path === "string") {
     return typeof obj.bus === "string" ? `${obj.bus}${obj.path}` : obj.path;
+  }
+  if (typeof obj.ssid === "string") {
+    return obj.ssid;
   }
   return undefined;
 }
@@ -705,6 +725,15 @@ export function createWebbarBridge(
       available: false,
       connectivity: "unknown",
       link: { kind: "none" },
+      wifi: {
+        available: false,
+        enabled: false,
+        hardware_enabled: true,
+        connecting: false,
+        device_path: null,
+        interface: null,
+        networks: [],
+      },
     }),
     backlight: createStore<BacklightState>({
       available: false,
@@ -849,12 +878,30 @@ export function createWebbarBridge(
         adapters: (e.adapters as BluetoothAdapter[]) ?? [],
         devices: (e.devices as BluetoothDevice[]) ?? [],
       }),
-    network_state: (e) =>
+    network_state: (e) => {
+      const rawWifi = (e.wifi as Partial<WifiState> | undefined) ?? {};
       stores.network._update({
         available: Boolean(e.available),
         connectivity: (e.connectivity as Connectivity) ?? "unknown",
         link: (e.link as NetworkLink) ?? { kind: "none" },
-      }),
+        wifi: {
+          available: Boolean(rawWifi.available),
+          enabled: Boolean(rawWifi.enabled),
+          hardware_enabled:
+            typeof rawWifi.hardware_enabled === "boolean"
+              ? rawWifi.hardware_enabled
+              : true,
+          connecting: Boolean(rawWifi.connecting),
+          device_path:
+            typeof rawWifi.device_path === "string" ? rawWifi.device_path : null,
+          interface:
+            typeof rawWifi.interface === "string" ? rawWifi.interface : null,
+          networks: Array.isArray(rawWifi.networks)
+            ? (rawWifi.networks as WifiNetwork[])
+            : [],
+        },
+      });
+    },
     backlight_state: (e) =>
       stores.backlight._update({
         available: Boolean(e.available),
@@ -1112,7 +1159,18 @@ export function createWebbarBridge(
       connect: (path: string) => rpc("bluetooth_connect", { path }),
       disconnect: (path: string) => rpc("bluetooth_disconnect", { path }),
     }),
-    network: storeView(stores.network, {}),
+    network: storeView(stores.network, {
+      setWifiEnabled: (enabled: boolean) =>
+        rpc("network_set_wifi_enabled", { enabled }),
+      scan: () => rpc("network_scan"),
+      connect: (ssid: string, password?: string) =>
+        rpc("network_connect", {
+          ssid,
+          ...(password !== undefined ? { password } : {}),
+        }),
+      disconnect: () => rpc("network_disconnect"),
+      forget: (ssid: string) => rpc("network_forget", { ssid }),
+    }),
     backlight: storeView(stores.backlight, {
       set: (percent: number, displayId?: string) =>
         rpc("backlight_set", {

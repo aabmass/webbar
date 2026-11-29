@@ -1,4 +1,5 @@
 import type {
+  NetworkState,
   NotificationItem,
   NotificationsState,
   TrayItem,
@@ -243,6 +244,144 @@ function installNotificationMocks(): void {
   };
 }
 
+function installNetworkMocks(): void {
+  let state: NetworkState = {
+    available: true,
+    connectivity: "full",
+    link: { kind: "wifi", name: "HomeNet", ssid: "HomeNet", strength: 0.88 },
+    wifi: {
+      available: true,
+      enabled: true,
+      hardware_enabled: true,
+      connecting: false,
+      device_path: "/org/freedesktop/NetworkManager/Devices/2",
+      interface: "wlan0",
+      networks: [
+        {
+          ssid: "HomeNet",
+          ap_path: "/org/freedesktop/NetworkManager/AccessPoint/1",
+          strength: 88,
+          security: "wpa3",
+          connected: true,
+          known: true,
+          connection_path: "/org/freedesktop/NetworkManager/Settings/1",
+        },
+        {
+          ssid: "Studio 5GHz",
+          ap_path: "/org/freedesktop/NetworkManager/AccessPoint/2",
+          strength: 72,
+          security: "wpa",
+          connected: false,
+          known: true,
+          connection_path: "/org/freedesktop/NetworkManager/Settings/2",
+        },
+        {
+          ssid: "CoffeeShop",
+          ap_path: "/org/freedesktop/NetworkManager/AccessPoint/3",
+          strength: 61,
+          security: "wpa",
+          connected: false,
+          known: false,
+          connection_path: null,
+        },
+        {
+          ssid: "GuestWiFi",
+          ap_path: "/org/freedesktop/NetworkManager/AccessPoint/4",
+          strength: 44,
+          security: "open",
+          connected: false,
+          known: false,
+          connection_path: null,
+        },
+      ],
+    },
+  };
+  const subs = new Set<() => void>();
+  const update = (next: NetworkState) => {
+    state = next;
+    for (const cb of subs) cb();
+  };
+  const subscribe = (cb: () => void) => {
+    subs.add(cb);
+    return () => {
+      subs.delete(cb);
+    };
+  };
+
+  window.webbar.network = {
+    get: () => state,
+    subscribe,
+    onChange: (cb) => {
+      cb(state);
+      return subscribe(() => cb(state));
+    },
+    setWifiEnabled: async (enabled) => {
+      update({
+        ...state,
+        connectivity: enabled ? "full" : "none",
+        link: enabled
+          ? { kind: "wifi", name: "HomeNet", ssid: "HomeNet", strength: 0.88 }
+          : { kind: "none" },
+        wifi: { ...state.wifi, enabled },
+      });
+    },
+    scan: async () => {},
+    connect: async (ssid) => {
+      const nextNetworks = state.wifi.networks.map((n) => ({
+        ...n,
+        connected: n.ssid === ssid,
+        known: n.known || n.ssid === ssid,
+      }));
+      const active = nextNetworks.find((n) => n.connected);
+      update({
+        ...state,
+        connectivity: "full",
+        link: active
+          ? {
+              kind: "wifi",
+              name: active.ssid,
+              ssid: active.ssid,
+              strength: active.strength / 100,
+            }
+          : { kind: "none" },
+        wifi: { ...state.wifi, networks: nextNetworks },
+      });
+    },
+    disconnect: async () => {
+      update({
+        ...state,
+        connectivity: "none",
+        link: { kind: "none" },
+        wifi: {
+          ...state.wifi,
+          networks: state.wifi.networks.map((n) => ({ ...n, connected: false })),
+        },
+      });
+    },
+    forget: async (ssid) => {
+      const nextNetworks = state.wifi.networks.map((n) =>
+        n.ssid === ssid
+          ? { ...n, connected: false, known: false, connection_path: null }
+          : n,
+      );
+      const active = nextNetworks.find((n) => n.connected);
+      update({
+        ...state,
+        connectivity: active ? "full" : "none",
+        link: active
+          ? {
+              kind: "wifi",
+              name: active.ssid,
+              ssid: active.ssid,
+              strength: active.strength / 100,
+            }
+          : { kind: "none" },
+        wifi: { ...state.wifi, networks: nextNetworks },
+      });
+    },
+  };
+}
+
 export function installDevMocks(): void {
   // Standalone browser preview fallback when webbar hasn't set data-desktop-theme
   if (
@@ -264,4 +403,5 @@ export function installDevMocks(): void {
   const params = new URLSearchParams(window.location.search);
   if (params.has("mockTray")) installTrayMocks();
   if (params.has("mockNotifications")) installNotificationMocks();
+  if (params.has("mockNetwork")) installNetworkMocks();
 }

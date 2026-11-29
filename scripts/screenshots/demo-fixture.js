@@ -151,6 +151,58 @@
     ],
   };
 
+  const DEMO_NETWORK = {
+    available: true,
+    connectivity: "full",
+    link: { kind: "wifi", name: "HomeNet", ssid: "HomeNet", strength: 0.88 },
+    wifi: {
+      available: true,
+      enabled: true,
+      hardware_enabled: true,
+      connecting: false,
+      device_path: "/org/freedesktop/NetworkManager/Devices/2",
+      interface: "wlan0",
+      networks: [
+        {
+          ssid: "HomeNet",
+          ap_path: "/org/freedesktop/NetworkManager/AccessPoint/1",
+          strength: 88,
+          security: "wpa3",
+          connected: true,
+          known: true,
+          connection_path: "/org/freedesktop/NetworkManager/Settings/1",
+        },
+        {
+          ssid: "Studio 5GHz",
+          ap_path: "/org/freedesktop/NetworkManager/AccessPoint/2",
+          strength: 72,
+          security: "wpa",
+          connected: false,
+          known: true,
+          connection_path: "/org/freedesktop/NetworkManager/Settings/2",
+        },
+        {
+          ssid: "CoffeeShop",
+          ap_path: "/org/freedesktop/NetworkManager/AccessPoint/3",
+          strength: 61,
+          security: "wpa",
+          connected: false,
+          known: false,
+          connection_path: null,
+        },
+        {
+          ssid: "GuestWiFi",
+          ap_path: "/org/freedesktop/NetworkManager/AccessPoint/4",
+          strength: 44,
+          security: "open",
+          connected: false,
+          known: false,
+          connection_path: null,
+        },
+      ],
+    },
+  };
+
   const DEMO_BACKLIGHT = {
     available: true,
     brightness: 78,
@@ -371,6 +423,16 @@
       disconnect: async () => {},
     };
 
+    wb.network = {
+      ...wb.network,
+      ...makeStaticStore(DEMO_NETWORK),
+      setWifiEnabled: async () => {},
+      scan: async () => {},
+      connect: async () => {},
+      disconnect: async () => {},
+      forget: async () => {},
+    };
+
     wb.backlight = {
       ...wb.backlight,
       ...makeStaticStore(DEMO_BACKLIGHT),
@@ -572,6 +634,7 @@
       stasis: "button.stasis-btn",
       audio: '.widget-cluster button[title*="Studio Monitors"]',
       display: '.widget-cluster button[title*="Monitor brightness"]',
+      wifi: ".widget-cluster button.wifi-btn",
       bluetooth: '.widget-cluster button[title*="Bluetooth"]',
       notifications: "button.notif-btn",
       tray: '.tray button[title^="Network"]',

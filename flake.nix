@@ -322,6 +322,9 @@
                   ps.pygobject3
                 ]))
               ];
+              FONTCONFIG_FILE = pkgs.makeFontsConf {
+                fontDirectories = [ pkgs.dejavu_fonts ];
+              };
             } ''
               export WEBBAR_PRELOAD_JS="${preloadPkg}/generated/preload.js"
               export WEBBAR_TARGET="${target}"

@@ -41,6 +41,7 @@ use crate::bluetooth::BluetoothController;
 use crate::bridge::{BridgeEvent, BridgeRequest, SendEvent, SnapshotCache};
 use crate::dbus_bridge::DbusBridge;
 use crate::greetd::GreetdController;
+use crate::network::NetworkController;
 use crate::notifications::NotificationStore;
 use crate::process_bridge::ProcessBridge;
 use crate::surface::{
@@ -207,6 +208,7 @@ struct HostServices {
     notifications: NotificationStore,
     audio: AudioController,
     bluetooth: BluetoothController,
+    network: NetworkController,
     backlight: BacklightController,
     greetd: GreetdController,
     sway: sway_ipc::SwayCommands,
@@ -286,7 +288,7 @@ impl HostServices {
         sway_ipc::spawn(sway_send);
         let audio = audio::spawn(send_event.clone());
         let bluetooth = bluetooth::spawn(send_event.clone());
-        network::spawn(send_event.clone());
+        let network = network::spawn(send_event.clone());
         let backlight = backlight::spawn(send_event.clone());
         let greetd = greetd::spawn(send_event, on_greetd_exit);
 
@@ -295,6 +297,7 @@ impl HostServices {
                 notifications,
                 audio,
                 bluetooth,
+                network,
                 backlight,
                 greetd,
                 sway: sway_ipc::SwayCommands::spawn(),
@@ -426,6 +429,23 @@ impl HostServices {
             }
             BridgeRequest::BluetoothDisconnect { id, path } => {
                 self.bluetooth.disconnect(id, path, reply_send.clone());
+            }
+            BridgeRequest::NetworkSetWifiEnabled { id, enabled } => {
+                self.network
+                    .set_wifi_enabled(id, enabled, reply_send.clone());
+            }
+            BridgeRequest::NetworkScan { id } => {
+                self.network.scan(id, reply_send.clone());
+            }
+            BridgeRequest::NetworkConnect { id, ssid, password } => {
+                self.network
+                    .connect(id, ssid, password, reply_send.clone());
+            }
+            BridgeRequest::NetworkDisconnect { id } => {
+                self.network.disconnect(id, reply_send.clone());
+            }
+            BridgeRequest::NetworkForget { id, ssid } => {
+                self.network.forget(id, ssid, reply_send.clone());
             }
             BridgeRequest::BacklightSet {
                 id,

@@ -278,6 +278,10 @@ echo "update-screenshots: capturing popover-bluetooth.png..."
 launch_bar "theme=dark&open=bluetooth" 2.0
 grim -g "1000,0 600x480" "$OUT_DIR/popover-bluetooth.png"
 
+echo "update-screenshots: capturing popover-wifi.png..."
+launch_bar "theme=dark&open=wifi" 2.0
+grim -g "1000,0 600x480" "$OUT_DIR/popover-wifi.png"
+
 echo "update-screenshots: capturing popover-display.png..."
 launch_bar "theme=dark&open=display" 2.0
 grim -g "1000,0 600x400" "$OUT_DIR/popover-display.png"
@@ -331,6 +335,7 @@ PNGS=(
   "$OUT_DIR/popover-audio.png"
   "$OUT_DIR/popover-calendar.png"
   "$OUT_DIR/popover-bluetooth.png"
+  "$OUT_DIR/popover-wifi.png"
   "$OUT_DIR/popover-display.png"
   "$OUT_DIR/popover-notifications.png"
   "$OUT_DIR/notifications-toasts.png"

@@ -1564,3 +1564,105 @@ test("greetd store and RPCs follow Quickshell-aligned lifecycle", async () => {
   assert.deepEqual(seen, ["inactive", "authenticating", "ready_to_launch"]);
   unsub();
 });
+
+test("network store reconciles Wi-Fi networks by ssid and supports Wi-Fi RPCs", async () => {
+  const sent = [];
+  const { api, receive } = createWebbarBridge((json) => {
+    sent.push(JSON.parse(json));
+  });
+
+  const homeNet = {
+    ssid: "HomeNet",
+    ap_path: "/org/freedesktop/NetworkManager/AccessPoint/1",
+    strength: 82,
+    security: "wpa3",
+    connected: true,
+    known: true,
+    connection_path: "/org/freedesktop/NetworkManager/Settings/1",
+  };
+  const officeNet = {
+    ssid: "Office",
+    ap_path: "/org/freedesktop/NetworkManager/AccessPoint/2",
+    strength: 60,
+    security: "wpa",
+    connected: false,
+    known: true,
+    connection_path: "/org/freedesktop/NetworkManager/Settings/2",
+  };
+
+  receive({
+    type: "network_state",
+    available: true,
+    connectivity: "full",
+    link: { kind: "wifi", name: "HomeNet", ssid: "HomeNet", strength: 0.82 },
+    wifi: {
+      available: true,
+      enabled: true,
+      hardware_enabled: true,
+      connecting: false,
+      device_path: "/org/freedesktop/NetworkManager/Devices/2",
+      interface: "wlan0",
+      networks: [homeNet, officeNet],
+    },
+  });
+
+  const first = api.network.get();
+  assert.equal(first.wifi.networks.length, 2);
+  const firstOfficeRef = first.wifi.networks[1];
+
+  // Reorder / change HomeNet strength; Office reference should be preserved by ssid
+  receive({
+    type: "network_state",
+    available: true,
+    connectivity: "full",
+    link: { kind: "wifi", name: "HomeNet", ssid: "HomeNet", strength: 0.78 },
+    wifi: {
+      available: true,
+      enabled: true,
+      hardware_enabled: true,
+      connecting: false,
+      device_path: "/org/freedesktop/NetworkManager/Devices/2",
+      interface: "wlan0",
+      networks: [{ ...officeNet }, { ...homeNet, strength: 78 }],
+    },
+  });
+
+  const second = api.network.get();
+  assert.equal(Object.is(second.wifi.networks[0], firstOfficeRef), true);
+  assert.equal(second.wifi.networks[1].strength, 78);
+
+  const pToggle = api.network.setWifiEnabled(false);
+  assert.equal(sent.at(-1).type, "network_set_wifi_enabled");
+  assert.equal(sent.at(-1).enabled, false);
+  receive({ type: "rpc_reply", id: sent.at(-1).id, ok: true });
+  await pToggle;
+
+  const pScan = api.network.scan();
+  assert.equal(sent.at(-1).type, "network_scan");
+  receive({ type: "rpc_reply", id: sent.at(-1).id, ok: true });
+  await pScan;
+
+  const pConnect = api.network.connect("Cafe", "latte1234");
+  assert.deepEqual(sent.at(-1), {
+    type: "network_connect",
+    id: sent.at(-1).id,
+    ssid: "Cafe",
+    password: "latte1234",
+  });
+  receive({ type: "rpc_reply", id: sent.at(-1).id, ok: true });
+  await pConnect;
+
+  const pDisconnect = api.network.disconnect();
+  assert.equal(sent.at(-1).type, "network_disconnect");
+  receive({ type: "rpc_reply", id: sent.at(-1).id, ok: true });
+  await pDisconnect;
+
+  const pForget = api.network.forget("Office");
+  assert.deepEqual(sent.at(-1), {
+    type: "network_forget",
+    id: sent.at(-1).id,
+    ssid: "Office",
+  });
+  receive({ type: "rpc_reply", id: sent.at(-1).id, ok: true });
+  await pForget;
+});

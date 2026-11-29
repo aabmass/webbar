@@ -427,7 +427,7 @@ test("examples/sway-greeter-svelte reuses the Svelte bar and hides workspaces, t
 
     await expect(page.locator("header.centerbox")).toBeVisible();
     await expect(page.locator(".bar-center .clock")).toBeVisible();
-    await expect(page.locator(".widget-cluster > .bar-btn")).toHaveCount(3);
+    await expect(page.locator(".widget-cluster > .bar-btn")).toHaveCount(4);
     await expect(page.locator(".login-card")).toBeVisible();
 
     // Hidden widgets on login screen

@@ -69,6 +69,7 @@ pub struct NetworkState {
     pub available: bool,
     pub connectivity: crate::network::Connectivity,
     pub link: crate::network::NetworkLink,
+    pub wifi: crate::network::WifiState,
 }
 
 #[cfg(test)]
@@ -203,6 +204,26 @@ pub enum BridgeRequest {
         id: u32,
         path: String,
     },
+    NetworkSetWifiEnabled {
+        id: u32,
+        enabled: bool,
+    },
+    NetworkScan {
+        id: u32,
+    },
+    NetworkConnect {
+        id: u32,
+        ssid: String,
+        #[serde(default)]
+        password: Option<RedactedString>,
+    },
+    NetworkDisconnect {
+        id: u32,
+    },
+    NetworkForget {
+        id: u32,
+        ssid: String,
+    },
     BacklightSet {
         id: u32,
         percent: f64,
@@ -336,6 +357,7 @@ pub enum BridgeEvent {
         available: bool,
         connectivity: crate::network::Connectivity,
         link: crate::network::NetworkLink,
+        wifi: crate::network::WifiState,
     },
     BacklightState {
         available: bool,
@@ -554,6 +576,14 @@ mod tests {
         let dbg = format!("{gd_resp:?}");
         assert!(!dbg.contains("super-secret-password"));
         assert!(dbg.contains("<redacted>"));
+
+        let net_conn: BridgeRequest = serde_json::from_str(
+            r#"{"type":"network_connect","id":11,"ssid":"HomeNet","password":"wifi-secret-password"}"#,
+        )
+        .unwrap();
+        let net_dbg = format!("{net_conn:?}");
+        assert!(!net_dbg.contains("wifi-secret-password"));
+        assert!(net_dbg.contains("<redacted>"));
 
         let gd_launch: BridgeRequest =
             serde_json::from_str(r#"{"type":"greetd_launch","id":10,"command":["sway"]}"#).unwrap();

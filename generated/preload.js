@@ -20,6 +20,9 @@
     if (typeof obj.path === "string") {
       return typeof obj.bus === "string" ? `${obj.bus}${obj.path}` : obj.path;
     }
+    if (typeof obj.ssid === "string") {
+      return obj.ssid;
+    }
     return void 0;
   }
   function indexById(items) {
@@ -354,7 +357,16 @@
       network: createStore({
         available: false,
         connectivity: "unknown",
-        link: { kind: "none" }
+        link: { kind: "none" },
+        wifi: {
+          available: false,
+          enabled: false,
+          hardware_enabled: true,
+          connecting: false,
+          device_path: null,
+          interface: null,
+          networks: []
+        }
       }),
       backlight: createStore({
         available: false,
@@ -481,11 +493,23 @@
         adapters: e.adapters ?? [],
         devices: e.devices ?? []
       }),
-      network_state: (e) => stores.network._update({
-        available: Boolean(e.available),
-        connectivity: e.connectivity ?? "unknown",
-        link: e.link ?? { kind: "none" }
-      }),
+      network_state: (e) => {
+        const rawWifi = e.wifi ?? {};
+        stores.network._update({
+          available: Boolean(e.available),
+          connectivity: e.connectivity ?? "unknown",
+          link: e.link ?? { kind: "none" },
+          wifi: {
+            available: Boolean(rawWifi.available),
+            enabled: Boolean(rawWifi.enabled),
+            hardware_enabled: typeof rawWifi.hardware_enabled === "boolean" ? rawWifi.hardware_enabled : true,
+            connecting: Boolean(rawWifi.connecting),
+            device_path: typeof rawWifi.device_path === "string" ? rawWifi.device_path : null,
+            interface: typeof rawWifi.interface === "string" ? rawWifi.interface : null,
+            networks: Array.isArray(rawWifi.networks) ? rawWifi.networks : []
+          }
+        });
+      },
       backlight_state: (e) => stores.backlight._update({
         available: Boolean(e.available),
         brightness: typeof e.brightness === "number" ? e.brightness : null,
@@ -722,7 +746,16 @@
         connect: (path) => rpc("bluetooth_connect", { path }),
         disconnect: (path) => rpc("bluetooth_disconnect", { path })
       }),
-      network: storeView(stores.network, {}),
+      network: storeView(stores.network, {
+        setWifiEnabled: (enabled) => rpc("network_set_wifi_enabled", { enabled }),
+        scan: () => rpc("network_scan"),
+        connect: (ssid, password) => rpc("network_connect", {
+          ssid,
+          ...password !== void 0 ? { password } : {}
+        }),
+        disconnect: () => rpc("network_disconnect"),
+        forget: (ssid) => rpc("network_forget", { ssid })
+      }),
       backlight: storeView(stores.backlight, {
         set: (percent, displayId) => rpc("backlight_set", {
           percent,

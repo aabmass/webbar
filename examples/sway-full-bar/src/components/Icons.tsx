@@ -197,3 +197,110 @@ export function BellIcon({ dnd }: { dnd: boolean }) {
     </svg>
   );
 }
+
+export function WifiIcon({
+  strength,
+  off = false,
+  disconnected = false,
+}: {
+  strength: number;
+  off?: boolean;
+  disconnected?: boolean;
+}) {
+  const showMid = !off && !disconnected && strength >= 40;
+  const showHigh = !off && !disconnected && strength >= 70;
+  const showLow = !off && !disconnected && strength >= 10;
+  return (
+    <svg
+      width="16"
+      height="16"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path
+        d="M2.1 6.1a8.5 8.5 0 0 1 11.8 0"
+        opacity={showHigh ? 1 : 0.28}
+      />
+      <path
+        d="M4.3 8.5a5.4 5.4 0 0 1 7.4 0"
+        opacity={showMid ? 1 : 0.28}
+      />
+      <path
+        d="M6.4 10.9a2.4 2.4 0 0 1 3.2 0"
+        opacity={showLow ? 1 : 0.28}
+      />
+      <circle
+        cx="8"
+        cy="13"
+        r="1"
+        fill="currentColor"
+        stroke="none"
+        opacity={off ? 0.35 : 1}
+      />
+      {off && <path d="M2.5 13.5l11-11" />}
+    </svg>
+  );
+}
+
+export function EthernetIcon() {
+  return (
+    <svg
+      width="16"
+      height="16"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <rect x="2.5" y="3" width="11" height="8" rx="1.5" />
+      <path d="M5.5 3v2.5M8 3v2.5M10.5 3v2.5M8 11v2.5M5.5 13.5h5" />
+    </svg>
+  );
+}
+
+export function LockIcon() {
+  return (
+    <svg
+      width="12"
+      height="12"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <rect x="3.5" y="7.5" width="9" height="6.5" rx="1.4" />
+      <path d="M5.5 7.5V5.2a2.5 2.5 0 0 1 5 0v2.3" />
+    </svg>
+  );
+}
+
+export function RefreshIcon({ spinning = false }: { spinning?: boolean }) {
+  return (
+    <svg
+      className={spinning ? "is-spinning" : undefined}
+      width="14"
+      height="14"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M13 8a5 5 0 1 1-1.3-3.4" />
+      <path d="M13 3v2.6h-2.6" />
+    </svg>
+  );
+}

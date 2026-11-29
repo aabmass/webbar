@@ -3,6 +3,7 @@ import { AudioOutput } from "./components/AudioOutput";
 import { Bluetooth } from "./components/Bluetooth";
 import { Clock } from "./components/Clock";
 import { MonitorBacklight } from "./components/MonitorBacklight";
+import { Network } from "./components/Network";
 import { Notifications } from "./components/Notifications";
 import { NotificationToasts } from "./components/NotificationToasts";
 import { Stasis } from "./components/Stasis";
@@ -35,6 +36,7 @@ export function App() {
               <Stasis />
               <AudioOutput />
               <MonitorBacklight />
+              <Network />
               <Bluetooth />
             </div>
           </div>
