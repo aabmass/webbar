@@ -1,12 +1,5 @@
 import type { NetworkState, WifiSecurity } from "@webbar/types";
 
-export function signalLevel(strength: number): 0 | 1 | 2 | 3 {
-  if (strength >= 75) return 3;
-  if (strength >= 45) return 2;
-  if (strength >= 20) return 1;
-  return 0;
-}
-
 export function securityLabel(security: WifiSecurity): string {
   switch (security) {
     case "open":

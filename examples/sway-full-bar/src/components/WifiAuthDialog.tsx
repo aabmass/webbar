@@ -43,13 +43,14 @@ export function WifiAuthDialog() {
   }, []);
 
   useEffect(() => {
+    setPassword("");
+    setShowPassword(false);
+    setError(null);
     if (!visible) return;
     const latest = readWifiAuthTarget();
     if (latest) {
       setTarget(latest);
     }
-    setPassword("");
-    setError(null);
     requestAnimationFrame(() => inputRef.current?.focus());
   }, [visible]);
 

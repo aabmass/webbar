@@ -268,9 +268,7 @@ export function Network() {
                 ? "connecting"
                 : ap.connected
                   ? "connected"
-                  : ap.known
-                    ? "known"
-                    : "";
+                  : "";
               const showingPrompt = promptSsid === ap.ssid;
               return (
                 <div key={ap.ssid} className="wifi-item">

@@ -145,6 +145,14 @@
         "right"
       ]
     },
+    "SurfaceKind": {
+      "description": "Wayland windowing protocol for a surface: `\"layer\"` (`zwlr_layer_shell_v1`, default) or `\"window\"` (normal movable `xdg_toplevel` window).",
+      "type": "string",
+      "enum": [
+        "layer",
+        "window"
+      ]
+    },
     "SurfaceSpec": {
       "description": "Configuration for a single Wayland layer-shell surface in `webbar.json`.",
       "type": "object",
@@ -161,6 +169,11 @@
           "items": {
             "$ref": "#/definitions/SurfaceEdge"
           }
+        },
+        "decorated": {
+          "description": "Whether `\"window\"` surfaces draw GTK window decorations (default: `false`).",
+          "default": false,
+          "type": "boolean"
         },
         "edge": {
           "description": "Convenience edge preset (`top`, `bottom`, `left`, `right`); implies edge anchors and `input_mode: \"bar\"`.",
@@ -226,6 +239,14 @@
             }
           ]
         },
+        "kind": {
+          "description": "Windowing protocol: `\"layer\"` (layer-shell, default) or `\"window\"` (normal movable `xdg_toplevel`).",
+          "allOf": [
+            {
+              "$ref": "#/definitions/SurfaceKind"
+            }
+          ]
+        },
         "layer": {
           "description": "Wayland layer-shell stacking layer (default: `\"top\"`).",
           "allOf": [
@@ -267,6 +288,19 @@
           ],
           "format": "int32",
           "minimum": 1.0
+        },
+        "resizable": {
+          "description": "Whether `\"window\"` surfaces are resizable (default: `false`, so Sway floats fixed-size dialogs).",
+          "default": false,
+          "type": "boolean"
+        },
+        "title": {
+          "description": "Optional window title for `\"window\"` surfaces (defaults to `namespace`).",
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "visible": {
           "description": "Whether the surface is shown on startup (default: `true`).",

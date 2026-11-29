@@ -278,9 +278,7 @@
           ? "connecting"
           : ap.connected
             ? "connected"
-            : ap.known
-              ? "known"
-              : ""}
+            : ""}
         <div
           class="wifi-item"
           animate:flip={{ duration: motionDuration(180), easing: cubicOut }}

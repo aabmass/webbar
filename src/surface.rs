@@ -61,6 +61,17 @@ impl SurfaceEdge {
     }
 }
 
+/// Wayland windowing protocol for a surface: `"layer"` (`zwlr_layer_shell_v1`,
+/// default) or `"window"` (normal movable `xdg_toplevel` window).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[serde(rename_all = "lowercase")]
+pub enum SurfaceKind {
+    #[default]
+    Layer,
+    Window,
+}
+
 /// Wayland `zwlr_layer_shell_v1` stacking layer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
@@ -303,6 +314,18 @@ pub struct SurfaceSpec {
     /// Unique surface identifier (ASCII alphanumeric, `-`, or `_`), exposed as `window.webbar.surface`.
     #[cfg_attr(test, schemars(regex(pattern = r"^[A-Za-z0-9_-]+$")))]
     pub id: String,
+    /// Windowing protocol: `"layer"` (layer-shell, default) or `"window"` (normal movable `xdg_toplevel`).
+    #[serde(default)]
+    pub kind: SurfaceKind,
+    /// Optional window title for `"window"` surfaces (defaults to `namespace`).
+    #[serde(default)]
+    pub title: Option<String>,
+    /// Whether `"window"` surfaces draw GTK window decorations (default: `false`).
+    #[serde(default)]
+    pub decorated: bool,
+    /// Whether `"window"` surfaces are resizable (default: `false`, so Sway floats fixed-size dialogs).
+    #[serde(default)]
+    pub resizable: bool,
     /// Optional HTML entry path relative to `--dir` or `--url` (defaults to `index.html`).
     #[serde(default)]
     pub entry: Option<String>,
@@ -364,6 +387,10 @@ pub enum InputLayout {
 #[derive(Debug, Clone)]
 pub struct ResolvedSurface {
     pub id: String,
+    pub kind: SurfaceKind,
+    pub title: String,
+    pub decorated: bool,
+    pub resizable: bool,
     pub entry: Option<String>,
     pub anchors: Vec<SurfaceEdge>,
     pub layer: LayerKind,
@@ -406,13 +433,17 @@ impl ResolvedSurface {
             (None, None) => Vec::new(),
         };
 
-        let mode = spec.input_mode.unwrap_or_else(|| {
-            if spec.edge.is_some() {
-                InputMode::Bar
-            } else {
-                InputMode::Full
-            }
-        });
+        let mode = if spec.kind == SurfaceKind::Window {
+            InputMode::Full
+        } else {
+            spec.input_mode.unwrap_or_else(|| {
+                if spec.edge.is_some() {
+                    InputMode::Bar
+                } else {
+                    InputMode::Full
+                }
+            })
+        };
 
         let bar_edge = spec.edge.unwrap_or_else(|| infer_bar_edge(&anchors));
         let thickness = if bar_edge.is_horizontal() {
@@ -440,9 +471,17 @@ impl ResolvedSurface {
             .namespace
             .filter(|s| !s.trim().is_empty())
             .unwrap_or_else(|| format!("webbar-{id}"));
+        let title = spec
+            .title
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| namespace.clone());
 
         Ok(Self {
             id,
+            kind: spec.kind,
+            title,
+            decorated: spec.decorated,
+            resizable: spec.resizable,
             entry: spec.entry.filter(|s| !s.trim().is_empty()),
             anchors,
             layer: spec.layer,
@@ -458,8 +497,13 @@ impl ResolvedSurface {
         })
     }
 
+    pub fn is_window(&self) -> bool {
+        self.kind == SurfaceKind::Window
+    }
+
     pub fn is_fullscreen(&self) -> bool {
-        matches!(self.input_layout, InputLayout::Full)
+        !self.is_window()
+            && matches!(self.input_layout, InputLayout::Full)
             && self.width.is_none()
             && self.height.is_none()
             && self.anchors.contains(&SurfaceEdge::Top)
@@ -472,7 +516,11 @@ impl ResolvedSurface {
         SurfaceRuntimeState {
             id: self.id.clone(),
             visible: self.visible,
-            layer: self.layer.as_str().to_string(),
+            layer: if self.is_window() {
+                "window".to_string()
+            } else {
+                self.layer.as_str().to_string()
+            },
             anchors: self.anchors.iter().map(|a| a.as_str().to_string()).collect(),
         }
     }
@@ -977,6 +1025,29 @@ mod tests {
         assert_eq!(parse_loopback_http_origin("http://[::1]\r\nX-Injected: 1"), None);
         assert_eq!(parse_loopback_http_origin("http://localhost:99999"), None);
         assert_eq!(parse_loopback_http_origin("https://example.com"), None);
+    }
+
+    #[test]
+    fn resolves_window_surface_defaults_and_options() {
+        let win = ResolvedSurface::resolve(SurfaceSpec {
+            id: "wifi-auth".into(),
+            kind: SurfaceKind::Window,
+            title: Some("Connect to Wi-Fi".into()),
+            width: Some(380),
+            height: Some(264),
+            visible: false,
+            ..Default::default()
+        })
+        .unwrap();
+
+        assert!(win.is_window());
+        assert!(!win.is_fullscreen());
+        assert_eq!(win.title, "Connect to Wi-Fi");
+        assert!(!win.decorated);
+        assert!(!win.resizable);
+        assert_eq!(win.input_layout, InputLayout::Full);
+        assert_eq!(win.runtime_state().layer, "window");
+        assert!(!win.runtime_state().visible);
     }
 
     #[test]

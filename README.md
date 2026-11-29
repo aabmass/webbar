@@ -43,7 +43,7 @@ exec "webbar --dir /path/to/examples/sway-greeter-svelte/dist --no-notifications
 
 ## Example Bar Screenshots
 
-`webbar` itself imposes no layout or styling—you build whatever bar you want with standard web technologies (HTML, CSS, and JavaScript/TypeScript). The screenshots below show [`examples/sway-full-bar`](examples/sway-full-bar) (with a Svelte 5 parity counterpart in [`examples/sway-full-bar-svelte`](examples/sway-full-bar-svelte)), an included reference bar built for Sway that demonstrates workspaces, clock/calendar, notifications, system tray, idle controls, audio mixer, display brightness, Bluetooth, and automatic dark/light theming (see [THEMING.md](THEMING.md)).
+`webbar` itself imposes no layout or styling—you build whatever bar you want with standard web technologies (HTML, CSS, and JavaScript/TypeScript). The screenshots below show [`examples/sway-full-bar`](examples/sway-full-bar) (with a Svelte 5 parity counterpart in [`examples/sway-full-bar-svelte`](examples/sway-full-bar-svelte)), an included reference bar built for Sway that demonstrates workspaces, clock/calendar, notifications, system tray, idle controls, audio mixer, display brightness, Wi-Fi/Network, Bluetooth, and automatic dark/light theming (see [THEMING.md](THEMING.md)).
 
 ### Dark Theme
 
@@ -58,10 +58,12 @@ exec "webbar --dir /path/to/examples/sway-greeter-svelte/dist --no-notifications
 | Audio Mixer | Clock & Calendar |
 | :---: | :---: |
 | ![Audio mixer popover](docs/screenshots/popover-audio.png) | ![Clock and calendar popover](docs/screenshots/popover-calendar.png) |
-| **Bluetooth** | **Display & Appearance** |
-| ![Bluetooth popover](docs/screenshots/popover-bluetooth.png) | ![Display and appearance popover](docs/screenshots/popover-display.png) |
-| **Notification Center** | **Floating Toasts** |
-| ![Notification center popover](docs/screenshots/popover-notifications.png) | ![Floating notification toasts](docs/screenshots/notifications-toasts.png) |
+| **Bluetooth** | **Wi-Fi** |
+| ![Bluetooth popover](docs/screenshots/popover-bluetooth.png) | ![Wi-Fi popover](docs/screenshots/popover-wifi.png) |
+| **Display & Appearance** | **Notification Center** |
+| ![Display and appearance popover](docs/screenshots/popover-display.png) | ![Notification center popover](docs/screenshots/popover-notifications.png) |
+| **Floating Toasts** | |
+| ![Floating notification toasts](docs/screenshots/notifications-toasts.png) | |
 
 ### Multi-Surface Shell (`examples/multi-surface`)
 

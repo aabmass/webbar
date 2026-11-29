@@ -589,7 +589,7 @@ fn set_surface_visible(surface_id: &str, visible: bool) {
             }
             let win = &handle.window;
             if visible {
-                if handle.monitors_target == MonitorTarget::Focused {
+                if handle.monitors_target == MonitorTarget::Focused && win.is_layer_window() {
                     if let Some(mon) = find_monitor_by_connector(focused_output.as_deref()) {
                         let g = mon.geometry();
                         let (w, h) = handle
@@ -853,7 +853,9 @@ fn activate(app: &Application, config: &Config) {
                 let exists = WINDOWS.with(|cell| {
                     let map = cell.borrow();
                     if let Some(handle) = map.get(&key) {
-                        if handle.monitors_target == MonitorTarget::Focused {
+                        if handle.monitors_target == MonitorTarget::Focused
+                            && handle.window.is_layer_window()
+                        {
                             let g = monitor.geometry();
                             let (w, h) = handle
                                 .input_state
@@ -891,19 +893,21 @@ fn activate(app: &Application, config: &Config) {
                 }
             }
 
-            WINDOWS.with(|cell| {
+            let stale_handles: Vec<WindowHandle> = WINDOWS.with(|cell| {
                 let mut map = cell.borrow_mut();
                 let stale: Vec<WindowKey> = map
                     .keys()
                     .filter(|k| !desired_keys.contains(k))
                     .cloned()
                     .collect();
-                for key in stale {
-                    if let Some(handle) = map.remove(&key) {
-                        handle.window.close();
-                    }
-                }
+                stale
+                    .into_iter()
+                    .filter_map(|key| map.remove(&key))
+                    .collect()
             });
+            for handle in stale_handles {
+                handle.window.destroy();
+            }
         }
     };
 
@@ -1116,11 +1120,12 @@ fn mime_for(rel: &str) -> &'static str {
 }
 
 fn apply_window_input_state(win: &ApplicationWindow, state: &WindowInputState) {
-    if win.is_layer_window() {
-        let target_kb = state.keyboard_mode();
-        if win.keyboard_mode() != target_kb {
-            win.set_keyboard_mode(target_kb);
-        }
+    if !win.is_layer_window() {
+        return;
+    }
+    let target_kb = state.keyboard_mode();
+    if win.keyboard_mode() != target_kb {
+        win.set_keyboard_mode(target_kb);
     }
     // Fullscreen surfaces accept pointer input across the entire surface;
     // avoid clipping with a monitor.geometry()-derived input region (which can
@@ -1185,7 +1190,7 @@ fn create_surface_window(
 
     let window = ApplicationWindow::builder()
         .application(app)
-        .title(&spec.namespace)
+        .title(&spec.title)
         .default_width(default_w)
         .default_height(default_h)
         .build();
@@ -1193,7 +1198,15 @@ fn create_surface_window(
         window.set_size_request(spec.width.unwrap_or(-1), spec.height.unwrap_or(-1));
     }
 
-    if gtk4_layer_shell::is_supported() {
+    if spec.is_window() {
+        window.set_decorated(spec.decorated);
+        window.set_resizable(spec.resizable);
+        let sid = spec.id.clone();
+        window.connect_close_request(move |_| {
+            set_surface_visible(&sid, false);
+            glib::Propagation::Stop
+        });
+    } else if gtk4_layer_shell::is_supported() {
         window.init_layer_shell();
         window.set_namespace(Some(&spec.namespace));
         window.set_monitor(Some(monitor));
@@ -1219,7 +1232,7 @@ fn create_surface_window(
         window.fullscreen();
     }
 
-    if !spec.is_fullscreen() {
+    if !spec.is_window() && !spec.is_fullscreen() {
         let input_state = input_state.clone();
         window.connect_realize(move |win| {
             if let Some(surface) = win.surface() {

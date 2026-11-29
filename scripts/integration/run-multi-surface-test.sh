@@ -52,7 +52,27 @@ wait_probe_rect() {
 
 wait_probe_rect 0 720 "baseline without webbar"
 
-# 4. Launch real webbar with examples/multi-surface/webbar.json + --ws-bridge
+# 4. Prepare a copy of examples/multi-surface adding a hidden kind="window" dialog
+UI_DIR="$WORK_DIR/multi-surface-ui"
+cp -r "$WEBBAR_MULTI_SURFACE_DIR" "$UI_DIR"
+chmod -R u+w "$UI_DIR"
+node - "$UI_DIR/webbar.json" <<'NODE'
+import fs from "node:fs";
+const p = process.argv[2];
+const cfg = JSON.parse(fs.readFileSync(p, "utf8"));
+cfg.surfaces.push({
+  id: "dialog",
+  kind: "window",
+  title: "Webbar Dialog",
+  width: 380,
+  height: 240,
+  monitors: "focused",
+  visible: false,
+});
+fs.writeFileSync(p, JSON.stringify(cfg, null, 2));
+NODE
+
+# 5. Launch real webbar with the multi-surface manifest + --ws-bridge
 WS_PORT="$(harness_pick_port)"
 WS_TOKEN="multi-surface-test-token"
 harness_register_log "$WORK_DIR/webbar.log"
@@ -61,7 +81,7 @@ WEBKIT_DISABLE_DMABUF_RENDERER=1 \
 WEBKIT_DISABLE_COMPOSITING_MODE=1 \
 GSK_RENDERER=cairo \
 webbar \
-  --dir "$WEBBAR_MULTI_SURFACE_DIR" \
+  --dir "$UI_DIR" \
   --ws-bridge "$WS_PORT" \
   --ws-token "$WS_TOKEN" \
   --no-notifications \
@@ -151,7 +171,7 @@ await new Promise((resolve, reject) => {
 });
 
 // Initial SurfacesState snapshot
-const initial = await waitForSurfaces("initial snapshot", (s) => s.length === 3);
+const initial = await waitForSurfaces("initial snapshot", (s) => s.length === 4);
 const byId = (arr) => Object.fromEntries(arr.map((s) => [s.id, s]));
 const initMap = byId(initial);
 assert.equal(initMap.bar.visible, true);
@@ -163,6 +183,9 @@ assert.deepEqual(initMap.dock.anchors, ["bottom", "left", "right"]);
 assert.equal(initMap.launcher.visible, false);
 assert.equal(initMap.launcher.layer, "overlay");
 assert.deepEqual(initMap.launcher.anchors, []);
+assert.equal(initMap.dialog.visible, false);
+assert.equal(initMap.dialog.layer, "window");
+assert.deepEqual(initMap.dialog.anchors, []);
 console.log("multi-surface-test: OK [initial SurfacesState snapshot]");
 
 // Toggle dock OFF via gapplication -> bottom exclusive zone must be released (height 630 -> 682)
@@ -236,6 +259,77 @@ await waitForSurfaces(
   "launcher hidden via WS",
   (s) => byId(s).launcher.visible === false,
 );
+
+// 6. Verify kind="window" (xdg_toplevel) lifecycle: show, floating+movable, WM close-request hides, re-show works
+function findFloatingWindow(title) {
+  const tree = JSON.parse(
+    execFileSync("swaymsg", ["-t", "get_tree"], { encoding: "utf8" }),
+  );
+  const stack = [tree];
+  while (stack.length) {
+    const node = stack.pop();
+    for (const child of node.floating_nodes ?? []) {
+      if (child.name === title) return child;
+      stack.push(child);
+    }
+    for (const child of node.nodes ?? []) stack.push(child);
+  }
+  return null;
+}
+
+async function waitForFloatingWindow(title, wantPresent, label) {
+  const deadline = Date.now() + 5000;
+  while (Date.now() < deadline) {
+    const node = findFloatingWindow(title);
+    if (wantPresent ? node !== null : node === null) {
+      return node;
+    }
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  throw new Error(
+    `Timed out waiting for floating window "${title}" (${label}, wantPresent=${wantPresent})`,
+  );
+}
+
+assert.equal(findFloatingWindow("Webbar Dialog"), null, "hidden window must not be mapped initially");
+
+execFileSync("gapplication", ["action", "dev.local.webbar", "surface-show", "'dialog'"]);
+await waitForSurfaces("dialog shown", (s) => byId(s).dialog.visible === true);
+const shownWin = await waitForFloatingWindow("Webbar Dialog", true, "mapped after surface-show");
+assert.equal(shownWin.app_id, "dev.local.webbar");
+assert.equal(shownWin.rect.width, 380);
+assert.equal(shownWin.rect.height, 240);
+await waitForProbeRect(38, 630, "floating xdg_toplevel does not alter exclusive zones");
+
+// Prove it is movable like a normal Sway floating window (y is offset by the 38px top bar)
+execFileSync("swaymsg", ['[title="Webbar Dialog"] move position 100 100']);
+const moveDeadline = Date.now() + 5000;
+let movedWin = findFloatingWindow("Webbar Dialog");
+while (Date.now() < moveDeadline && !(movedWin && movedWin.rect.x === 100 && movedWin.rect.y === 138)) {
+  await new Promise((r) => setTimeout(r, 50));
+  movedWin = findFloatingWindow("Webbar Dialog");
+}
+assert.ok(
+  movedWin && movedWin.rect.x === 100 && movedWin.rect.y === 138,
+  `floating window must move to (100, 138), got ${JSON.stringify(movedWin?.rect)}`,
+);
+console.log("multi-surface-test: OK [kind=window mapped as movable floating xdg_toplevel]");
+
+// Close via Sway kill -> connect_close_request must hide & sync SurfacesState without killing webbar
+execFileSync("swaymsg", ['[title="Webbar Dialog"] kill']);
+await waitForSurfaces("dialog hidden on WM close", (s) => byId(s).dialog.visible === false);
+await waitForFloatingWindow("Webbar Dialog", false, "unmapped after WM close");
+console.log("multi-surface-test: OK [WM close hides kind=window and syncs SurfacesState]");
+
+// Re-show via WebSocket -> proves WebView/window survived close-request and can be reopened
+ws.send(JSON.stringify({ type: "surface_set_visible", id: "dialog", visible: true }));
+await waitForSurfaces("dialog re-shown via WS", (s) => byId(s).dialog.visible === true);
+await waitForFloatingWindow("Webbar Dialog", true, "re-mapped after WS surface_set_visible");
+
+ws.send(JSON.stringify({ type: "surface_set_visible", id: "dialog", visible: false }));
+await waitForSurfaces("dialog hidden via WS", (s) => byId(s).dialog.visible === false);
+await waitForFloatingWindow("Webbar Dialog", false, "unmapped after WS hide");
+console.log("multi-surface-test: OK [kind=window re-show and hide via WS]");
 
 ws.close();
 console.log("multi-surface-test: ALL ASSERTIONS PASSED");

@@ -154,7 +154,7 @@ If you're putting this on its own dedicated overlay surface instead of a bar, se
 Every surface receives:
 
 - `window.webbar.surface` — string ID of the current surface (e.g. `"bar"`, `"dock"`, `"launcher"`).
-- `window.webbar.surfaces` — reactive store (`get`, `subscribe`, `onChange`) of `SurfaceRuntimeState[]` (`{ id, visible, layer, anchors }`), plus actions:
+- `window.webbar.surfaces` — reactive store (`get`, `subscribe`, `onChange`) of `SurfaceRuntimeState[]` (`{ id, visible, layer, anchors }`, where `layer` is `"window"` for `kind: "window"` surfaces), plus actions:
   - `window.webbar.surfaces.show(id)`
   - `window.webbar.surfaces.hide(id)`
   - `window.webbar.surfaces.toggle(id)`
@@ -191,6 +191,10 @@ Every surface in `surfaces` requires a unique `id` (ASCII alphanumeric, `-`, or 
 | Field | Default | Description |
 |---|---|---|
 | `id` | *(required)* | Unique surface identifier exposed as `window.webbar.surface` |
+| `kind` | `"layer"` | Windowing protocol: `"layer"` (`zwlr_layer_shell_v1`) or `"window"` (movable `xdg_toplevel`) |
+| `title` | `namespace` | Window title for `kind: "window"` surfaces |
+| `decorated` | `false` | Whether `kind: "window"` surfaces draw GTK window decorations |
+| `resizable` | `false` | Whether `kind: "window"` surfaces are resizable (fixed-size dialogs float automatically on Sway) |
 | `entry` | `index.html` | Relative HTML path for this surface |
 | `edge` | `null` | Bar preset (`top`, `bottom`, `left`, `right`); sets edge anchors and `input_mode: "bar"` |
 | `anchors` | from `edge`, or `[]` | Explicit layer-shell anchors (`[]` centers the surface) |
