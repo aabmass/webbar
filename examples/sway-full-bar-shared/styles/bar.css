@@ -129,7 +129,6 @@ button:focus-visible {
   grid-auto-columns: 24px;
   gap: 3px;
   padding: 0;
-  contain: paint;
 }
 
 .ws-btn {
@@ -145,6 +144,7 @@ button:focus-visible {
   font-weight: 600;
   line-height: 1;
   text-transform: uppercase;
+  transition: none;
 }
 
 .ws-dots {
@@ -189,9 +189,20 @@ button:focus-visible {
 }
 
 .ws-btn.focused {
+  z-index: 1;
   background: var(--accent-color);
   color: var(--accent-fg);
   box-shadow: none;
+  animation: ws-focus-pop 210ms cubic-bezier(0.3, 2.2, 0.5, 1) both;
+}
+
+@keyframes ws-focus-pop {
+  from {
+    scale: 0.86;
+  }
+  to {
+    scale: 1;
+  }
 }
 
 /* Pinned slot with no workspace: quiet placeholder, label on hover */
